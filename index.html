@@ -1097,7 +1097,13 @@ const DB = {
       i = j;
     }
   },
-  isGymDay(date) { return this.day(date).some(it => this.validSets(it.log).length); }
+  // modo pasivo: solo se marcan ejercicios (sin series); desde que se activa, un día con ejercicios cuenta como día de gym
+  passive() { return Store.data.settings.passive || null; },
+  isGymDay(date) {
+    const items = this.day(date), p = this.passive();
+    if (p && date >= p && date <= U.today() && items.length) return true;
+    return items.some(it => this.validSets(it.log).length);
+  }
 };
 
 /* Progreso */
@@ -1336,7 +1342,7 @@ const UI = {
   itemCard(it, attrs, withStatus, grip) {   // withStatus = horario semanal: nombre + estado, sin lo previsto · grip = se puede reordenar
     const ex = DB.ex(it.exerciseId), st = withStatus ? DB.status(it) : null;
     return `<div class="item" style="--c:${DB.color(it.exerciseId)}" data-rid="${it.id}" ${attrs}>${grip ? `<span class="grip" data-act="grip" title="Arrastra para cambiar el orden" aria-label="Reordenar">${I('grip')}</span>` : ''}
-      <div class="grow"><div class="name">${U.esc(DB.exName(it.exerciseId))}</div>${withStatus === 'bare' ? '' : `<div class="meta">${U.esc(withStatus ? this.planShort(ex, it.plan) : DB.planText(ex, it.plan))}</div>`}</div>${this.status(st)}</div>`;
+      <div class="grow"><div class="name">${U.esc(DB.exName(it.exerciseId))}</div>${withStatus === 'bare' ? '' : `<div class="meta">${U.esc(withStatus ? this.planShort(ex, it.plan) : DB.planText(ex, it.plan))}</div>`}</div>${DB.passive() ? '' : this.status(st)}</div>`;
   },
   // sugerencia de progresión con botón para aplicarla a lo previsto
   sugg(it, date) {
@@ -1486,10 +1492,10 @@ Views.rutina = {
       const date = U.addDays(mon, i), items = DB.day(date), st = states[i].s;
       const canSort = !isPast(date), note = Store.data.notes?.[date];
       h += `<div class="col ${date === today ? 'today' : ''}" data-sort-date="${date}">
-        <div class="col-head"><b>${DAYS_S[i]} ${U.parse(date).getDate()}</b>${date === today && items.length ? `<button class="btn sm primary train-btn" data-act="train-open" data-date="${date}">${I('play', 'filled')}Entrenar</button>` : TAGS[st] || ''}</div>
+        <div class="col-head"><b>${DAYS_S[i]} ${U.parse(date).getDate()}</b>${date === today && items.length && !DB.passive() ? `<button class="btn sm primary train-btn" data-act="train-open" data-date="${date}">${I('play', 'filled')}Entrenar</button>` : TAGS[st] || ''}</div>
         ${st === 'miss' ? `<button class="btn sm soft excuse" data-act="excuse" data-date="${date}">Justificar falta</button>` : ''}
         ${st === 'excused' ? `<button class="btn sm ghost excuse" data-act="excuse" data-date="${date}">Quitar justificación</button>` : ''}
-        ${items.length ? UI.dayItems(items, it => `data-act="item-open" data-date="${date}" data-id="${it.id}"`, true, canSort) : (st === 'rest' ? '' : '<div class="rest">Nada previsto</div>')}
+        ${items.length ? UI.dayItems(items, it => `data-act="item-open" data-date="${date}" data-id="${it.id}"`, DB.passive() ? 'bare' : true, canSort) : (st === 'rest' ? '' : '<div class="rest">Nada previsto</div>')}
         ${isPast(date) ? '' : `<button class="btn add" data-act="day-add" data-date="${date}">+ Añadir ejercicio</button>`}
         ${note ? `<button class="note-chip" data-act="note-open" data-date="${date}" title="Nota del día"><b>${I('note')}Ver nota${note.r ? ` <span class="nstars">${'★'.repeat(note.r)}</span>` : ''}</b></button>`
                : Notes.locked(date) ? '' : `<button class="btn add note-add" data-act="note-open" data-date="${date}">+ Añadir nota</button>`}</div>`;
@@ -1624,7 +1630,10 @@ Views.ajustes = {
       <div class="card"><h3>Días de gym por semana</h3>
         <div class="seg goal-seg">${[1, 2, 3, 4, 5, 6, 7].map(k => `<button class="${k === n ? 'on' : ''}" data-act="goal" data-v="${k}">${k}</button>`).join('')}</div>
         <div class="hint">Con ${n} ${n === 1 ? 'día' : 'días'} de gym tienes ${7 - n} ${7 - n === 1 ? 'día' : 'días'} de descanso.</div></div>
-      ${Train.settingsCard()}
+      <div class="card"><div class="row between"><h3 style="margin:0">Modo pasivo</h3>
+        <div class="seg"><button class="${DB.passive() ? '' : 'on'}" data-act="passive" data-v="0">No</button><button class="${DB.passive() ? 'on' : ''}" data-act="passive" data-v="1">Sí</button></div></div>
+        <div class="hint">Solo ves los ejercicios que tienes marcados cada día, sin apuntar series, repeticiones ni pesos. No es compatible con el modo Entrenar.</div></div>
+      ${DB.passive() ? '' : Train.settingsCard()}
       <div class="card"><div class="row between"><h3 style="margin:0">Rutinas prefabricadas</h3><button class="btn sm primary" data-act="tpl-new">+ Nueva</button></div>
         <div class="mt">${tpls.length ? tpls.map(tp => {
           const n = tp.days.reduce((s, d) => s + d.length, 0), dd = tp.days.map((d, i) => d.length ? DAYS_S[i] : null).filter(Boolean);
@@ -1702,9 +1711,10 @@ const ItemSheet = {
     const ro = this.ro(), sub = isTpl ? `${U.esc(DB.tpl(r.tid).name)} · ${DAYS[r.d]}` : U.fmtLong(r.date) + (ro ? ' · solo lectura' : '');
     let h = `${UI.head(U.esc(DB.exName(it.exerciseId)), sub)}
       <div class="row wrap" style="margin:-4px 0 12px">${UI.tag(ex)}<span class="muted small">${cardio ? 'Minutos e intensidad' : 'Carga: ' + LOADS[ex?.load || 'kg'].name}</span></div>
-      ${!isTpl && !ro ? UI.sugg(it, r.date) : ''}
-      <div class="card sec-plan"><div class="sec-title"><h3>Previsto</h3>${!ro && DB.last(it.exerciseId, isTpl ? U.today() : r.date) ? '<button class="btn sm" data-act="copy-last">Copiar última vez</button>' : ''}</div>${UI.setsTable(ex, it.plan, 'plan', null, ro)}</div>`;
-    if (!isTpl) {
+      ${DB.passive() ? `<div class="hint" style="margin:0 0 12px">Modo pasivo: solo se marca el ejercicio, sin series, repeticiones ni pesos.</div>` : ''}
+      ${!isTpl && !ro && !DB.passive() ? UI.sugg(it, r.date) : ''}
+      ${DB.passive() ? '' : `<div class="card sec-plan"><div class="sec-title"><h3>Previsto</h3>${!ro && DB.last(it.exerciseId, isTpl ? U.today() : r.date) ? '<button class="btn sm" data-act="copy-last">Copiar última vez</button>' : ''}</div>${UI.setsTable(ex, it.plan, 'plan', null, ro)}</div>`}`;
+    if (!isTpl && !DB.passive()) {
       const st = DB.status(it);
       h += `<div class="card sec-done"><div class="sec-title"><h3>Realizado</h3><div class="row">${UI.status(st)}${ro ? '' : '<button class="btn sm" data-act="copy-plan">Igual que lo previsto</button>'}</div></div>
         ${UI.setsTable(ex, it.log, 'log', it.plan, ro)}</div>`;
@@ -1718,11 +1728,11 @@ const ItemSheet = {
   drawSS(box, group) {
     const r = ui.item, isTpl = r.kind === 'tpl', ro = this.ro(), L = 'ABC', n = group.length, name = DB.ssName(n);
     const sub = (isTpl ? `${U.esc(DB.tpl(r.tid).name)} · ${DAYS[r.d]}` : U.fmtLong(r.date)) + (ro ? ' · solo lectura' : '');
-    const who = (it, j) => { const ex = DB.ex(it.exerciseId); return `<div class="ss-who" data-rid="${it.id}">${ro ? '' : `<span class="grip" data-act="grip" title="Arrastra para cambiar el orden" aria-label="Reordenar">${I('grip')}</span>`}<i class="ssk ${L[j].toLowerCase()}">${L[j]}</i><span class="dot" style="background:${DB.color(it.exerciseId)}"></span><b>${U.esc(DB.exName(it.exerciseId))}</b><span class="muted small">${LOADS[ex?.load || 'kg'].name}</span>${isTpl ? '' : UI.status(DB.status(it))}${ro ? '' : `<button class="icon-btn" data-act="ss-out" data-id="${it.id}" title="Sacar de la ${name.toLowerCase()}" aria-label="Sacar">${I('x')}</button>`}</div>`; };
+    const who = (it, j) => { const ex = DB.ex(it.exerciseId); return `<div class="ss-who" data-rid="${it.id}">${ro ? '' : `<span class="grip" data-act="grip" title="Arrastra para cambiar el orden" aria-label="Reordenar">${I('grip')}</span>`}<i class="ssk ${L[j].toLowerCase()}">${L[j]}</i><span class="dot" style="background:${DB.color(it.exerciseId)}"></span><b>${U.esc(DB.exName(it.exerciseId))}</b><span class="muted small">${LOADS[ex?.load || 'kg'].name}</span>${isTpl || DB.passive() ? '' : UI.status(DB.status(it))}${ro ? '' : `<button class="icon-btn" data-act="ss-out" data-id="${it.id}" title="Sacar de la ${name.toLowerCase()}" aria-label="Sacar">${I('x')}</button>`}</div>`; };
     let h = `${UI.head(name, sub)}
       <div class="card ss-whos" data-sort-ss="1" style="padding:8px 12px">${group.map(who).join('')}</div>
-      <div class="card sec-plan"><div class="sec-title"><h3>Previsto</h3>${!ro && group.some(g => DB.last(g.exerciseId, isTpl ? U.today() : r.date)) ? '<button class="btn sm" data-act="copy-last" data-x="both">Copiar última vez</button>' : ''}</div>${UI.ssTable(group, 'plan', ro)}</div>`;
-    if (!isTpl) {
+      ${DB.passive() ? '' : `<div class="card sec-plan"><div class="sec-title"><h3>Previsto</h3>${!ro && group.some(g => DB.last(g.exerciseId, isTpl ? U.today() : r.date)) ? '<button class="btn sm" data-act="copy-last" data-x="both">Copiar última vez</button>' : ''}</div>${UI.ssTable(group, 'plan', ro)}</div>`}`;
+    if (!isTpl && !DB.passive()) {
       h += `<div class="card sec-done"><div class="sec-title"><h3>Realizado</h3>${ro ? '' : '<button class="btn sm" data-act="copy-plan" data-x="both">Igual que lo previsto</button>'}</div>
         ${UI.ssTable(group, 'log', ro)}</div>`;
     }
@@ -2017,7 +2027,7 @@ const H = {
     if ($('#train')) Train.draw(); else ItemSheet.draw();
   },
   // modo entreno de hoy
-  'train-open': el => Train.open(el.dataset.date),
+  'train-open': el => { if (DB.passive()) return UI.toast('El modo Entrenar no está disponible en modo pasivo'); Train.open(el.dataset.date); },
   'tr-done': () => Train.done(),
   'tr-reset': () => UI.ask('Reiniciar entreno', 'Se borrará todo lo que has apuntado hoy y volverás a la primera serie.<br><br>¿Reiniciar el entreno?', () => Train.reset()),
   'tr-int': el => { ui.train.int = +el.dataset.v; $$('#train .tr-int button').forEach(b => b.classList.toggle('on', b === el)); },
@@ -2029,6 +2039,15 @@ const H = {
   'tr-rest-add': () => { if (ui.train.rest) { ui.train.rest.end += 15000; ui.train.rest.total += 15000; Train.save(); Train.syncRest(); Train.tick(); } },
   'tr-rest-skip': () => { ui.train.rest = null; Train.save(); Train.syncRest(); Train.draw(); },
   'tr-note': () => Notes.open(ui.train.date),
+  'passive': el => {
+    const on = el.dataset.v === '1'; if (on === !!DB.passive()) return;
+    const go = () => {
+      Store.data.settings.passive = on ? U.today() : null;
+      if (on && ui.train?.rest) { ui.train.rest = null; Train.save(); Train.syncRest(); }   // se cancela cualquier descanso en marcha
+      Store.save(); App.render(); UI.toast(on ? 'Modo pasivo activado' : 'Modo pasivo desactivado');
+    };
+    if (on) UI.ask('Modo pasivo', 'Solo verás los ejercicios marcados en cada día: no se apuntan series, repeticiones ni pesos, y el modo Entrenar se desactiva. Lo que ya tienes apuntado no se borra.<br><br>¿Activarlo?', go, 'Activar'); else go();
+  },
   'rest-on': el => { const R = Train.cfg(), on = el.dataset.v === '1'; Store.data.settings.rest = { ...R, on }; Store.save(); App.render(); if (on) Push.ensure(true, true); },
   'rest-set': el => { const R = Train.cfg(); Store.data.settings.rest = { ...R, [el.dataset.k]: +el.value }; Store.save(); },
   // nota del día
